@@ -8,25 +8,19 @@ RUN apt-get update && apt-get install -y \
     python3-venv \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Whisper in a venv (avoids pip externally-managed-environment error on Debian)
+# Install Whisper in a venv
 RUN python3 -m venv /opt/whisper-env && \
     /opt/whisper-env/bin/pip install --no-cache-dir openai-whisper
 
-# Create non-root user (required by Hugging Face Spaces)
-RUN useradd -m -u 1000 appuser
+# Create non-root user
+RUN useradd -m -u 1000 appuser && \
+    mkdir -p /home/appuser/.cache/whisper && \
+    chown -R appuser:appuser /home/appuser
 
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev
 COPY src/ ./src/
-
-# Pre-download Whisper 'base' model at build time so first request is instant
-# (runs as root during build; model cached to /root/.cache/whisper)
-RUN /opt/whisper-env/bin/python3 -c "import whisper; whisper.load_model('base')" || true
-
-# Copy model cache to appuser's home so it's accessible at runtime
-RUN cp -r /root/.cache /home/appuser/.cache 2>/dev/null || true && \
-    chown -R appuser:appuser /home/appuser/.cache 2>/dev/null || true
 
 USER appuser
 
