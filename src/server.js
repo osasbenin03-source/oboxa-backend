@@ -7,6 +7,7 @@ const WebSocket = require('ws');
 const cors = require('cors');
 const { v4: uuidv4 } = require('uuid');
 const { StreamManager } = require('./streamManager');
+const { transcribeAudio, isWhisperAvailable } = require('./transcribe');
 
 const app = express();
 const server = http.createServer(app);
@@ -17,12 +18,37 @@ const streamManager = new StreamManager();
 app.use(cors({ origin: process.env.CORS_ORIGIN || '*' }));
 app.use(express.json());
 
+// Raw binary body parser for transcription endpoint only
+app.use('/api/transcribe', express.raw({ type: 'application/octet-stream', limit: '15mb' }));
+
 // ---------------------------------------------------------------------------
 // REST endpoints
 // ---------------------------------------------------------------------------
 
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', sessions: streamManager.listSessions().length });
+});
+
+// ── Transcription endpoints ─────────────────────────────────────────────────
+
+// Check if Whisper is available on this server
+app.get('/api/transcribe/health', (req, res) => {
+  res.json({ available: isWhisperAvailable(), model: process.env.WHISPER_MODEL || 'base' });
+});
+
+// POST /api/transcribe — receives raw audio blob, returns transcription
+app.post('/api/transcribe', async (req, res) => {
+  try {
+    const buffer = req.body;
+    if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+      return res.json({ text: '', segments: [], type: 'instrumental' });
+    }
+    const result = await transcribeAudio(buffer, 'webm');
+    res.json(result);
+  } catch (err) {
+    console.error('[transcribe error]', err.message);
+    res.status(500).json({ text: '', segments: [], type: 'instrumental', error: err.message });
+  }
 });
 
 app.post('/api/sessions', (req, res) => {
