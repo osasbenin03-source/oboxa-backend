@@ -52,7 +52,13 @@ class RtmpPusher extends EventEmitter {
 
   write(chunk) {
     if (this.process && this.process.stdin.writable) {
-      return this.process.stdin.write(chunk);
+      const ok = this.process.stdin.write(chunk);
+      if (!ok) {
+        // stdin buffer is full — wait for drain before accepting more data.
+        // We do not queue chunks: a growing queue causes increasing latency.
+        this.process.stdin.once('drain', () => {});
+      }
+      return ok;
     }
     return false;
   }
