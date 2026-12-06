@@ -30,18 +30,35 @@ function buildFfmpegArgs(destinations, options = {}) {
   const teeSegments = destinations.map((dest) => {
     const platform = (dest.platform || '').toLowerCase();
 
+    // All platforms use onfail=ignore so one failure doesn't kill others
+    // Use RTMPS (port 443) for all platforms — Render free tier blocks port 1935
+    if (platform === 'youtube') {
+      // YouTube supports RTMPS on port 443 as backup
+      const rtmpsUrl = dest.rtmpUrl
+        .replace('rtmp://', 'rtmps://')
+        .replace(':1935', ':443')
+        .replace('a.rtmp.youtube.com/live2', 'a.rtmps.youtube.com:443/live2');
+      return `[onfail=ignore:f=flv]${rtmpsUrl}/${dest.streamKey}`;
+    }
+
     if (platform === 'facebook' || platform === 'instagram') {
-      // RTMPS destinations (port 443)
+      return `[onfail=ignore:f=flv]${dest.rtmpUrl}/${dest.streamKey}`;
+    }
+
+    if (platform === 'twitch') {
       return `[onfail=ignore:f=flv]${dest.rtmpUrl}/${dest.streamKey}`;
     }
 
     if (platform === 'twitter' || platform === 'x') {
-      // rtmpsUrl already contains the full path including stream key
       return `[onfail=ignore:f=flv]${dest.rtmpsUrl || dest.rtmpUrl}`;
     }
 
-    // YouTube and all others
-    return `[f=flv]${dest.rtmpUrl}/${dest.streamKey}`;
+    if (platform === 'tiktok') {
+      return `[onfail=ignore:f=flv]${dest.rtmpUrl}/${dest.streamKey}`;
+    }
+
+    // Generic fallback
+    return `[onfail=ignore:f=flv]${dest.rtmpUrl}/${dest.streamKey}`;
   });
 
   const teeOutput = teeSegments.join('|');
@@ -52,7 +69,6 @@ function buildFfmpegArgs(destinations, options = {}) {
     '-analyzeduration', '0',
     '-fflags', 'nobuffer',
     '-flags', 'low_delay',
-    '-re',
     '-i', 'pipe:0',
 
     // Video encoding
