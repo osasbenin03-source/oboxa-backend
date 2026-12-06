@@ -78,9 +78,8 @@ function buildFfmpegArgs(destinations, options = {}) {
     '-g', '60',
     '-keyint_min', '60',
     '-sc_threshold', '0',
-
-    // Video scale — force even dimensions, pad if needed
-    '-vf', `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`,
+    // Scale to even dimensions without changing aspect ratio
+    '-vf', `scale=trunc(iw/2)*2:trunc(ih/2)*2`,
 
     // Audio encoding
     '-c:a', 'aac',
