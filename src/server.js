@@ -31,7 +31,52 @@ app.get('/health', (req, res) => {
 
 // ── Transcription endpoints ─────────────────────────────────────────────────
 
-// Check if Whisper is available on this server
+// ── Test RTMP connection endpoint ──────────────────────────────────────────────
+app.post('/api/test-stream', express.json(), async (req, res) => {
+  const { rtmpUrl, streamKey, platform } = req.body || {};
+  if (!rtmpUrl || !streamKey) {
+    return res.status(400).json({ error: 'rtmpUrl and streamKey required' });
+  }
+
+  const { spawn } = require('child_process');
+  const ffmpegPath = process.env.FFMPEG_PATH || 'ffmpeg';
+
+  // Build the full destination URL
+  let dest;
+  if (platform === 'youtube') {
+    dest = `rtmps://a.rtmps.youtube.com:443/live2/${streamKey}`;
+  } else {
+    dest = `${rtmpUrl}/${streamKey}`;
+  }
+
+  // Send 5 seconds of test signal (silent black video)
+  const args = [
+    '-f', 'lavfi', '-i', 'color=c=black:size=1280x720:rate=30',
+    '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo',
+    '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency',
+    '-b:v', '500k', '-g', '60',
+    '-c:a', 'aac', '-b:a', '64k',
+    '-t', '5',
+    '-f', 'flv', dest,
+  ];
+
+  let output = '';
+  const proc = spawn(ffmpegPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  proc.stdout.on('data', d => { output += d.toString(); });
+  proc.stderr.on('data', d => { output += d.toString(); });
+
+  proc.on('close', (code) => {
+    // Redact stream key from output
+    const safe = output.replace(new RegExp(streamKey, 'g'), '[KEY]');
+    res.json({ code, success: code === 0, log: safe.slice(-2000) });
+  });
+
+  proc.on('error', (e) => {
+    res.status(500).json({ error: e.message });
+  });
+
+  setTimeout(() => { try { proc.kill(); } catch(_) {} }, 15000);
+});
 app.get('/api/transcribe/health', (req, res) => {
   res.json({ available: isWhisperAvailable(), model: process.env.WHISPER_MODEL || 'base' });
 });
