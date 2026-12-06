@@ -1,49 +1,51 @@
 'use strict';
 
 /**
- * Build FFmpeg CLI arguments for a single-destination RTMP/RTMPS broadcast.
- * Input is fragmented WebM from MediaRecorder via stdin (pipe:0).
- *
- * @param {Array<{platform: string, rtmpUrl: string, streamKey: string, rtmpsUrl?: string}>} destinations
- * @param {object} options
- * @param {string} [options.videoBitrate='2500k']
- * @param {string} [options.audioBitrate='128k']
- * @param {number} [options.fps=30]
- * @returns {string[]}
+ * Build FFmpeg CLI arguments for RTMP/RTMPS broadcast.
+ * Input: fragmented WebM from browser MediaRecorder via stdin (pipe:0).
+ * Output: H.264/AAC FLV to one or more RTMP destinations via tee muxer.
  */
 function buildFfmpegArgs(destinations, options = {}) {
   const {
     videoBitrate = '2500k',
     audioBitrate = '128k',
-    fps = 30,
   } = options;
 
-  // bufsize = 2× videoBitrate for CBR mode
   const bufsizeValue = parseInt(videoBitrate, 10) * 2;
-  const bufsizeUnit = videoBitrate.replace(/[0-9]/g, '');
-  const bufsize = `${bufsizeValue}${bufsizeUnit}`;
+  const bufsizeUnit  = videoBitrate.replace(/[0-9]/g, '');
+  const bufsize      = `${bufsizeValue}${bufsizeUnit}`;
 
-  // Build the destination URL for the first (primary) destination.
-  // Single-output direct FLV — tee muxer removed for reliability.
-  const dest = destinations[0];
-  const platform = (dest.platform || '').toLowerCase();
+  // Build output URL per destination
+  const teeSegments = destinations.map((dest) => {
+    const platform = (dest.platform || '').toLowerCase();
+    let url;
+    if (platform === 'youtube') {
+      // Always use RTMPS port 443 — Render free tier blocks 1935
+      url = `rtmps://a.rtmps.youtube.com:443/live2/${dest.streamKey}`;
+    } else if (platform === 'twitter' || platform === 'x') {
+      url = dest.rtmpsUrl || `${dest.rtmpUrl}/${dest.streamKey}`;
+    } else {
+      url = `${dest.rtmpUrl}/${dest.streamKey}`;
+    }
+    // onfail=ignore — if one platform fails, others keep going
+    return `[onfail=ignore:f=flv]${url}`;
+  });
 
-  let destUrl;
-  if (platform === 'youtube') {
-    // YouTube requires RTMPS on port 443 (Render free tier blocks 1935)
-    destUrl = `rtmps://a.rtmps.youtube.com:443/live2/${dest.streamKey}`;
-  } else if (platform === 'twitter' || platform === 'x') {
-    destUrl = dest.rtmpsUrl || `${dest.rtmpUrl}/${dest.streamKey}`;
-  } else {
-    destUrl = `${dest.rtmpUrl}/${dest.streamKey}`;
-  }
+  // Single destination = direct output (no tee overhead)
+  // Multiple destinations = tee muxer
+  const useTee = teeSegments.length > 1;
+
+  const outputArgs = useTee
+    ? ['-f', 'tee', '-map', '0:v?', '-map', '0:a?', teeSegments.join('|')]
+    : ['-f', 'flv', teeSegments[0].replace('[onfail=ignore:f=flv]', '')];
 
   return [
-    // Input: handle fragmented/corrupt WebM gracefully; generate missing PTS
+    // Input — handle fragmented/corrupt WebM gracefully
     '-fflags', '+genpts+discardcorrupt',
+    '-err_detect', 'ignore_err',
     '-i', 'pipe:0',
 
-    // Video encoding — CBR, constant frame rate, YouTube-compatible
+    // Video — CBR, constant frame rate, YouTube-compatible pixel format
     '-c:v', 'libx264',
     '-preset', 'ultrafast',
     '-tune', 'zerolatency',
@@ -55,16 +57,16 @@ function buildFfmpegArgs(destinations, options = {}) {
     '-pix_fmt', 'yuv420p',
     '-g', '60',
     '-keyint_min', '60',
+    '-sc_threshold', '0',
+    '-r', '30',              // force constant 30fps output
 
-    // Audio encoding
+    // Audio
     '-c:a', 'aac',
     '-b:a', audioBitrate,
     '-ar', '44100',
     '-ac', '2',
 
-    // Single direct FLV output
-    '-f', 'flv',
-    destUrl,
+    ...outputArgs,
   ];
 }
 
