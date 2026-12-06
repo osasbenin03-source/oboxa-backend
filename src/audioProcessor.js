@@ -33,12 +33,9 @@ function buildFfmpegArgs(destinations, options = {}) {
     // All platforms use onfail=ignore so one failure doesn't kill others
     // Use RTMPS (port 443) for all platforms — Render free tier blocks port 1935
     if (platform === 'youtube') {
-      // YouTube supports RTMPS on port 443 as backup
-      const rtmpsUrl = dest.rtmpUrl
-        .replace('rtmp://', 'rtmps://')
-        .replace(':1935', ':443')
-        .replace('a.rtmp.youtube.com/live2', 'a.rtmps.youtube.com:443/live2');
-      return `[onfail=ignore:f=flv]${rtmpsUrl}/${dest.streamKey}`;
+      // YouTube RTMPS on port 443 — works on all hosts including Render free tier
+      // Always use the fixed RTMPS URL regardless of what was entered
+      return `[onfail=ignore:f=flv]rtmps://a.rtmps.youtube.com:443/live2/${dest.streamKey}`;
     }
 
     if (platform === 'facebook' || platform === 'instagram') {
@@ -82,8 +79,8 @@ function buildFfmpegArgs(destinations, options = {}) {
     '-keyint_min', '60',
     '-sc_threshold', '0',
 
-    // Video scale (ensure even dimensions)
-    '-vf', `scale=${width}:${height}`,
+    // Video scale — force even dimensions, pad if needed
+    '-vf', `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`,
 
     // Audio encoding
     '-c:a', 'aac',
